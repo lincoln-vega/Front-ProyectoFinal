@@ -58,11 +58,18 @@ export default function DocentesPage() {
             (inc.dni && user.dni && String(inc.dni) === String(user.dni)) ||
             (user.apellidos && String(inc.docente || "").toLowerCase().includes(String(user.apellidos).toLowerCase()))
           )
-          .map((inc) => ({
-            id: inc.id,
-            fecha: inc.fechaPresentacion || (inc.created_at ? new Date(inc.created_at).toLocaleDateString("es-PE") : new Date().toLocaleDateString("es-PE")),
-            descripcion: inc.motivo ? `${inc.tipo ? `[${inc.tipo}] ` : ""}${inc.motivo}` : (inc.tipo || "Incidencia registrada")
-          }));
+          .map((inc) => {
+            const formatCreated = (val) => {
+              const d = val ? new Date(val) : new Date();
+              const pad = (n) => String(n).padStart(2, "0");
+              return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+            };
+            return {
+              id: inc.id,
+              fecha: inc.fechaPresentacion || formatCreated(inc.created_at),
+              descripcion: inc.motivo ? `${inc.tipo ? `[${inc.tipo}] ` : ""}${inc.motivo}` : (inc.tipo || "Incidencia registrada")
+            };
+          });
 
         return {
           id: user.id,
@@ -194,6 +201,9 @@ export default function DocentesPage() {
 
       // Si se escribió una incidencia, persistirla realmente en la tabla incidents de Supabase
       if (incidenciaDesc.trim()) {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, "0");
+        const fechaHoraActual = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
         await incidentService.saveIncident({
           id: `INC-${Date.now().toString().slice(-6)}`,
           docenteId: targetUser?.id || currentDocente?.userId || null,
@@ -201,7 +211,7 @@ export default function DocentesPage() {
           dni: documento.trim(),
           correo: targetUser?.correo || correo.trim().toLowerCase(),
           tipo: "Observación / Nómina",
-          fechaPresentacion: new Date().toISOString().split("T")[0],
+          fechaPresentacion: fechaHoraActual,
           materia: especialidad.trim() || "General",
           horario: "General",
           motivo: incidenciaDesc.trim(),

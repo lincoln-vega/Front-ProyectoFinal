@@ -37,10 +37,13 @@ export default function useTeacherIncidents() {
 
   const addIncident = async (newIncidentData) => {
     setError("");
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const fechaHoraActual = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
     const newIncident = {
       id: `INC-${Date.now().toString().slice(-6)}`,
       estado: "Pendiente",
-      fechaPresentacion: new Date().toLocaleDateString("es-PE"),
+      fechaPresentacion: fechaHoraActual,
       archivoNombre: "justificacion_manual.pdf",
       ...newIncidentData
     };
