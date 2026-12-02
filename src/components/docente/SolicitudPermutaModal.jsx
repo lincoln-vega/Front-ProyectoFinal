@@ -137,14 +137,15 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
       }, 0);
       const newId = `INC-${String(maxIncNum + 1).padStart(3, "0")}`;
 
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, "0");
+      const fechaHoraActual = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+
       const newIncident = {
         id: newId,
         docente: currentTeacherName || "Docente Titular",
         tipo: formData.tipo,
-        fechaPresentacion: `Hoy ${new Date().toLocaleTimeString("es-PE", {
-          hour: "2-digit",
-          minute: "2-digit"
-        })}`,
+        fechaPresentacion: fechaHoraActual,
         materia: formData.materia,
         cursoId: formData.cursoId,
         horario: formData.horario,

@@ -24,6 +24,12 @@ const TIPOS_INCIDENCIA = [
 
 const MAX_JUSTIFICANTE_BYTES = 5 * 1024 * 1024;
 
+const formatNowDateTime = () => {
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+};
+
 export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
   const [teachers, setTeachers] = useState([]);
   const [courses, setCourses] = useState([]);
@@ -42,7 +48,7 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
     materia: "",
     horario: "08:00 - 10:00 hrs",
     tipo: TIPOS_INCIDENCIA[0],
-    fechaPresentacion: new Date().toLocaleDateString("es-PE"),
+    fechaPresentacion: formatNowDateTime(),
     motivo: "",
     estado: "Pendiente"
   });
@@ -54,6 +60,10 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
     setSustentoFile(null);
     setPreviewOpen(false);
     setFormError("");
+    setFormData((prev) => ({
+      ...prev,
+      fechaPresentacion: formatNowDateTime()
+    }));
 
     async function loadData() {
       try {
