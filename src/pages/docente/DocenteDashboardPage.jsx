@@ -499,10 +499,12 @@ export default function DocenteDashboardPage() {
         isOpen={isPermutaOpen}
         onClose={() => setIsPermutaOpen(false)}
         onSuccess={() => {
-          setFeedbackNotice("Tu solicitud de permuta / reemplazo ha sido enviada al área académica satisfactoriamente.");
+          setFeedbackNotice("Tu solicitud ha sido enviada al área académica satisfactoriamente.");
           setIsPermutaOpen(false);
         }}
         currentTeacherName={userName}
+        currentTeacherId={docenteData?.id || userId}
+        currentTeacherEmail={docenteData?.correo || userEmail}
       />
     </div>
   );

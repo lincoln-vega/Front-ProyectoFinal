@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { X, AlertCircle, CheckCircle2, Globe, Eye, EyeOff, Lock } from "lucide-react";
 import { academicosService, DEFAULT_AREAS, DEFAULT_CARRERAS, getCareersForArea, matchArea } from "../../services/academicosService";
 import SearchableSelect from "../shared/SearchableSelect";
+import TeacherCoursesSelector from "./TeacherCoursesSelector";
 
 const DOCUMENT_TYPES = [
   { id: "DNI", label: "DNI (Perú - 8 dígitos)", max: 8 },
@@ -711,6 +712,18 @@ export default function UserFormModal({
                 <option value="Inactivo" className="dark:bg-[#0a0a0e] dark:text-white">Inactivo</option>
               </select>
             </div>
+
+            {String(formData?.rol || "").trim().toLowerCase().startsWith("doc") && (
+              <TeacherCoursesSelector
+                selectedCourseIds={Array.isArray(formData?.cursosAsignados) ? formData.cursosAsignados : []}
+                currentTeacherId={isEditing ? formData?.id : null}
+                preferredArea={formData?.areaAcademica || formData?.especialidad || ""}
+                onChange={(nextIds) => {
+                  clearErrors();
+                  onChange((prev) => ({ ...prev, cursosAsignados: nextIds }));
+                }}
+              />
+            )}
           </div>
 
           <div className="flex justify-end space-x-2 pt-4 border-t border-slate-100 dark:border-white/10">

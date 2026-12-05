@@ -52,7 +52,7 @@ export const normalizeCourse = (course) => {
     area: storedCourse.area || "Ciencias Exactas e Ingenierías",
     carrera: storedCourse.carrera || "Ingeniería de Sistemas",
     cicloId: storedCourse.cicloId || storedCourse.ciclo_id || null,
-    docenteId: storedCourse.docenteId || "USR-107",
+    docenteId: storedCourse.docenteId ? String(storedCourse.docenteId).trim() : null,
     docente: storedCourse.docente || "",
     aula: course.aula || `Aula ${storedCourse.id ? String(storedCourse.id).replace("CRS-", "V-") : "Virtual"}`,
     horario: horarioTexto,
@@ -72,6 +72,12 @@ const COURSES_CACHE_KEY = "academia_courses_cache_v2";
 let _inFlightCoursesPromise = null;
 
 export const courseService = {
+  invalidateCoursesCache() {
+    try {
+      localStorage.removeItem(COURSES_CACHE_KEY);
+    } catch {}
+  },
+
   getCachedCourses() {
     try {
       const raw = localStorage.getItem(COURSES_CACHE_KEY);
@@ -83,7 +89,29 @@ export const courseService = {
     return [];
   },
 
-  async getCourses() {
+  async getCourses(filters = null) {
+    const hasFilters =
+      filters &&
+      typeof filters === "object" &&
+      Object.values(filters).some((v) => v !== undefined && v !== null && v !== "");
+
+    if (hasFilters) {
+      const params = new URLSearchParams();
+      if (filters.ciclo_id) params.set("ciclo_id", String(filters.ciclo_id));
+      if (filters.docente_id) params.set("docente_id", String(filters.docente_id));
+      if (filters.solo_disponibles === true) params.set("solo_disponibles", "true");
+      if (filters.area) params.set("area", String(filters.area));
+      const res = await fetch(`${getApiBaseUrl()}/horarios/cursos?${params.toString()}`, {
+        headers: authHeaders()
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body?.detail || `No se pudieron cargar los cursos (HTTP ${res.status}).`);
+      }
+      const data = await res.json();
+      return (Array.isArray(data) ? data : []).map(normalizeCourse);
+    }
+
     if (_inFlightCoursesPromise) return _inFlightCoursesPromise;
     _inFlightCoursesPromise = (async () => {
       try {

@@ -14,7 +14,8 @@ export const createInitialUserForm = () => ({
   carreraObjetivo: "Ingeniería de Sistemas",
   cicloVirtual: "Semestral",
   rol: "Estudiante",
-  estado: "Activo"
+  estado: "Activo",
+  cursosAsignados: []
 });
 
 export default function useUsers() {

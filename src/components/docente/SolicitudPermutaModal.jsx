@@ -8,7 +8,8 @@ import {
   X,
   Eye,
   FileCheck,
-  Loader2
+  Loader2,
+  AlertTriangle
 } from "lucide-react";
 import { courseService, incidentService, userService } from "../../services/api";
 import { uploadFileToStorage } from "../../lib/supabase";
@@ -16,10 +17,51 @@ import FilePreviewModal from "../shared/FilePreviewModal";
 import SearchableSelect from "../shared/SearchableSelect";
 
 const MAX_JUSTIFICANTE_BYTES = 5 * 1024 * 1024; // 5 MB bucket justificantes-docentes
+const DEFAULT_MATERIA_GENERAL = "Sin curso asignado / General";
+const DEFAULT_HORARIO_GENERAL = "No especificado";
 
-export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, currentTeacherName }) {
+const normalizeName = (value) =>
+  String(value || "")
+    .toLowerCase()
+    .replace(/^(prof\.|profesora|profesor|dra\.|dr\.|ing\.|lic\.|mg\.)\s*/i, "")
+    .trim();
+
+const matchesTeacherName = (courseTeacher, teacherName) => {
+  const assigned = normalizeName(courseTeacher);
+  const logged = normalizeName(teacherName);
+  if (!assigned || !logged) return false;
+  if (assigned === logged || assigned.includes(logged) || logged.includes(assigned)) return true;
+  const assignedWords = assigned.split(/\s+/).filter(Boolean);
+  const loggedWords = logged.split(/\s+/).filter(Boolean);
+  const shared = loggedWords.filter((w) => assignedWords.includes(w));
+  return shared.length >= 2;
+};
+
+const formatCourseSchedule = (course) => {
+  if (!course) return DEFAULT_HORARIO_GENERAL;
+  if (course.horario) return course.horario;
+  if (Array.isArray(course.dias) && course.horaInicio) {
+    return `${course.dias.join(", ")} ${course.horaInicio} - ${course.horaFin || ""}`.trim();
+  }
+  return DEFAULT_HORARIO_GENERAL;
+};
+
+const isPermutaType = (tipo) => {
+  const lower = String(tipo || "").toLowerCase();
+  return lower.includes("permuta") || lower.includes("reemplazo");
+};
+
+export default function SolicitudPermutaModal({
+  isOpen,
+  onClose,
+  onSuccess,
+  currentTeacherName,
+  currentTeacherId,
+  currentTeacherEmail
+}) {
   const [courses, setCourses] = useState([]);
   const [teachers, setTeachers] = useState([]);
+  const [teacherProfile, setTeacherProfile] = useState(null);
   const [loading, setLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
@@ -46,37 +88,82 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
     async function loadData() {
       try {
         setLoading(true);
-        const [allCourses, allUsers] = await Promise.all([
+        const resolvedEmail = (currentTeacherEmail || localStorage.getItem("userEmail") || "").trim().toLowerCase();
+        const resolvedId = (currentTeacherId || localStorage.getItem("userId") || "").trim();
+        const resolvedName = (currentTeacherName || localStorage.getItem("userName") || "").trim();
+
+        const [allCourses, allUsers, profileFromApi] = await Promise.all([
           courseService.getCourses(),
-          userService.getUsers()
+          userService.getUsers(),
+          resolvedEmail ? userService.getUserByEmail(resolvedEmail).catch(() => null) : Promise.resolve(null)
         ]);
 
         if (cancelled) return;
 
-        const safeCourses = allCourses || [];
-        const safeUsers = allUsers || [];
-        setCourses(safeCourses);
+        const safeCourses = Array.isArray(allCourses) ? allCourses : [];
+        const safeUsers = Array.isArray(allUsers) ? allUsers : [];
+
+        const matchedProfile =
+          profileFromApi ||
+          safeUsers.find(
+            (u) =>
+              (resolvedId && String(u.id) === resolvedId) ||
+              (resolvedEmail && String(u.correo || "").trim().toLowerCase() === resolvedEmail)
+          ) ||
+          null;
+
+        setTeacherProfile(matchedProfile);
+
+        const activeTeacherId = String(matchedProfile?.id || resolvedId || "").trim();
+        const activeTeacherFullName = matchedProfile
+          ? `${matchedProfile.nombres || ""} ${matchedProfile.apellidos || ""}`.trim() || resolvedName
+          : resolvedName;
+
+        const assignedIds = new Set(
+          (Array.isArray(matchedProfile?.cursosAsignados) ? matchedProfile.cursosAsignados : [])
+            .map((c) => (typeof c === "object" && c !== null ? c.id : c))
+            .filter(Boolean)
+            .map(String)
+        );
+
+        // Filtrar únicamente los cursos activos asignados al docente conectado
+        const myCourses = safeCourses.filter((c) => {
+          if (String(c.estado || "Activo").toLowerCase() === "inactivo") return false;
+          return (
+            (activeTeacherId && String(c.docenteId || "") === activeTeacherId) ||
+            assignedIds.has(String(c.id)) ||
+            matchesTeacherName(c.docente, activeTeacherFullName)
+          );
+        });
+
+        setCourses(myCourses);
 
         const teacherUsers = safeUsers.filter((u) => {
           const r = String(u.rol || "").toLowerCase();
-          return r === "docente" || r === "profesor" || r === "profesora";
+          return (r === "docente" || r === "profesor" || r === "profesora") && String(u.id) !== activeTeacherId;
         });
         setTeachers(teacherUsers);
 
-        if (safeCourses.length > 0) {
-          const firstCourse = safeCourses[0];
-          const horarioTexto =
-            firstCourse.horario ||
-            (Array.isArray(firstCourse.dias) && firstCourse.horaInicio
-              ? `${firstCourse.dias.join(", ")} ${firstCourse.horaInicio} - ${firstCourse.horaFin || ""}`
-              : "");
-
-          setFormData((prev) => ({
-            ...prev,
+        if (myCourses.length > 0) {
+          const firstCourse = myCourses[0];
+          setFormData({
+            tipo: "Solicitud de Permuta / Reemplazo",
             cursoId: firstCourse.id,
-            materia: firstCourse.asignatura,
-            horario: horarioTexto
-          }));
+            materia: firstCourse.asignatura || "",
+            horario: formatCourseSchedule(firstCourse),
+            motivo: "",
+            docentePropuesto: ""
+          });
+        } else {
+          // Capa 1A: Sin cursos asignados -> permitir incidencias administrativas/generales sin crashear
+          setFormData({
+            tipo: "Inasistencia por Salud / Médica",
+            cursoId: "",
+            materia: DEFAULT_MATERIA_GENERAL,
+            horario: DEFAULT_HORARIO_GENERAL,
+            motivo: "",
+            docentePropuesto: ""
+          });
         }
       } catch (err) {
         if (!cancelled) {
@@ -93,29 +180,60 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
     return () => {
       cancelled = true;
     };
-  }, [isOpen]);
+  }, [isOpen, currentTeacherName, currentTeacherId, currentTeacherEmail]);
 
   if (!isOpen) return null;
 
-  const handleCourseChange = (e) => {
-    const courseId = e.target.value;
-    const selected = courses.find((c) => c.id === courseId);
-    const horarioTexto =
-      selected?.horario ||
-      (selected && Array.isArray(selected.dias) && selected.horaInicio
-        ? `${selected.dias.join(", ")} ${selected.horaInicio} - ${selected.horaFin || ""}`
-        : "");
+  const hasAssignedCourses = courses.length > 0;
+  const requiresCourse = isPermutaType(formData.tipo);
 
+  const handleTipoChange = (e) => {
+    const nextTipo = e.target.value;
+    setError("");
+    setFormData((prev) => {
+      if (isPermutaType(nextTipo) && !prev.cursoId && courses.length > 0) {
+        const firstCourse = courses[0];
+        return {
+          ...prev,
+          tipo: nextTipo,
+          cursoId: firstCourse.id,
+          materia: firstCourse.asignatura || "",
+          horario: formatCourseSchedule(firstCourse)
+        };
+      }
+      return { ...prev, tipo: nextTipo };
+    });
+  };
+
+  const handleCourseChange = (courseId) => {
+    if (!courseId) {
+      setFormData((prev) => ({
+        ...prev,
+        cursoId: "",
+        materia: DEFAULT_MATERIA_GENERAL,
+        horario: DEFAULT_HORARIO_GENERAL
+      }));
+      return;
+    }
+    const selected = courses.find((c) => c.id === courseId);
     setFormData((prev) => ({
       ...prev,
-      cursoId,
-      materia: selected ? selected.asignatura : "",
-      horario: horarioTexto || prev.horario
+      cursoId: selected?.id || "",
+      materia: selected?.asignatura || DEFAULT_MATERIA_GENERAL,
+      horario: formatCourseSchedule(selected)
     }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (requiresCourse && !formData.cursoId) {
+      setError(
+        "Para solicitar una Permuta / Reemplazo necesitas tener un curso asignado. " +
+          "Selecciona una incidencia general o solicita a Administración la asignación de tus cursos."
+      );
+      return;
+    }
+
     try {
       setSubmitting(true);
       setError("");
@@ -125,7 +243,7 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
         uploaded = await uploadFileToStorage(
           "justificantes-docentes",
           sustentoFile,
-          formData.cursoId || "permutas"
+          formData.cursoId || "incidencias-generales"
         );
       }
 
@@ -141,19 +259,33 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
       const pad = (n) => String(n).padStart(2, "0");
       const fechaHoraActual = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}`;
 
+      const resolvedTeacherName =
+        (teacherProfile && `${teacherProfile.nombres || ""} ${teacherProfile.apellidos || ""}`.trim()) ||
+        currentTeacherName ||
+        localStorage.getItem("userName") ||
+        "Docente Titular";
+      const resolvedTeacherId = teacherProfile?.id || currentTeacherId || localStorage.getItem("userId") || null;
+      const resolvedEmail = teacherProfile?.correo || currentTeacherEmail || localStorage.getItem("userEmail") || null;
+      const resolvedDni = teacherProfile?.dni || null;
+
+      const cleanCourseId = formData.cursoId ? String(formData.cursoId).trim() : null;
+
       const newIncident = {
         id: newId,
-        docente: currentTeacherName || "Docente Titular",
+        docenteId: resolvedTeacherId,
+        docente: resolvedTeacherName,
+        dni: resolvedDni,
+        correo: resolvedEmail,
         tipo: formData.tipo,
         fechaPresentacion: fechaHoraActual,
-        materia: formData.materia,
-        cursoId: formData.cursoId,
-        horario: formData.horario,
+        materia: cleanCourseId ? formData.materia : DEFAULT_MATERIA_GENERAL,
+        cursoId: cleanCourseId,
+        horario: cleanCourseId ? formData.horario || DEFAULT_HORARIO_GENERAL : DEFAULT_HORARIO_GENERAL,
         motivo: formData.motivo,
         archivoNombre: uploaded?.fileName || sustentoFile?.name || "sin_adjunto.pdf",
         archivoUrl: uploaded?.url || null,
         archivoPath: uploaded?.path || null,
-        docentePropuesto: formData.docentePropuesto || null,
+        docentePropuesto: requiresCourse ? formData.docentePropuesto || null : null,
         estado: "Pendiente"
       };
 
@@ -202,15 +334,28 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4 text-xs">
           {error && (
-            <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 font-semibold">
+            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 font-semibold">
               {error}
             </div>
           )}
 
           {loading ? (
-            <div className="py-6 text-center text-slate-400">Cargando cursos y docentes...</div>
+            <div className="py-6 text-center text-slate-400">Cargando tus cursos asignados...</div>
           ) : (
             <>
+              {!hasAssignedCourses && (
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200 flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="font-bold">Aún no tienes cursos asignados en el ciclo vigente</p>
+                    <p className="text-[11px] leading-relaxed opacity-90">
+                      Puedes registrar una justificación o incidencia administrativa general. Las solicitudes de
+                      <strong> Permuta / Reemplazo</strong> se habilitarán cuando Administración te asigne al menos un curso.
+                    </p>
+                  </div>
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
@@ -218,50 +363,62 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
                   </label>
                   <select
                     value={formData.tipo}
-                    onChange={(e) => setFormData({ ...formData, tipo: e.target.value })}
+                    onChange={handleTipoChange}
                     className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-slate-800 text-slate-800 dark:text-white"
                   >
-                    <option value="Solicitud de Permuta / Reemplazo">Solicitud de Permuta / Reemplazo</option>
+                    <option value="Solicitud de Permuta / Reemplazo" disabled={!hasAssignedCourses}>
+                      Solicitud de Permuta / Reemplazo {!hasAssignedCourses ? "(Requiere curso asignado)" : ""}
+                    </option>
                     <option value="Inasistencia por Salud / Médica">Justificación por Salud / Médica</option>
                     <option value="Tardanza Justificada">Justificación de Tardanza</option>
+                    <option value="Incidencia Administrativa / General">Incidencia / Justificación General</option>
                   </select>
                 </div>
 
                 <div>
                   <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-1">
                     <BookOpen className="w-3.5 h-3.5 text-blue-600" />
-                    Curso Afectado *
+                    Curso Afectado {requiresCourse ? "*" : "(Opcional)"}
                   </label>
-                  <SearchableSelect
-                    value={formData.cursoId}
-                    onChange={(val) => handleCourseChange({ target: { value: val } })}
-                    placeholder="Buscar curso afectado..."
-                    options={courses.map((c) => ({
-                      value: c.id,
-                      label: c.asignatura,
-                      sublabel: `${c.docente || ""} • ${c.id}`,
-                      searchText: `${c.id} ${c.docente || ""}`
-                    }))}
-                  />
+                  {hasAssignedCourses ? (
+                    <SearchableSelect
+                      value={formData.cursoId}
+                      onChange={handleCourseChange}
+                      emptyOptionLabel={requiresCourse ? null : "Sin curso específico (Incidencia General)"}
+                      placeholder="Buscar en mis cursos asignados..."
+                      options={courses.map((c) => ({
+                        value: c.id,
+                        label: c.asignatura,
+                        sublabel: `${formatCourseSchedule(c)} • ${c.id}`,
+                        searchText: `${c.id} ${c.asignatura || ""} ${c.area || ""}`
+                      }))}
+                    />
+                  ) : (
+                    <div className="w-full p-2.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-white/5 text-slate-500 dark:text-slate-400 font-medium">
+                      {DEFAULT_MATERIA_GENERAL}
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div>
-                <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
-                  Docente de Reemplazo Sugerido (opcional):
-                </label>
-                <SearchableSelect
-                  value={formData.docentePropuesto}
-                  onChange={(val) => setFormData({ ...formData, docentePropuesto: val })}
-                  emptyOptionLabel="-- Dejar que Coordinación Académica asigne --"
-                  options={teachers.map((teacher) => ({
-                    value: `Prof. ${teacher.nombres} ${teacher.apellidos}`,
-                    label: `${teacher.nombres} ${teacher.apellidos}`,
-                    sublabel: teacher.correo,
-                    searchText: `${teacher.dni || ""} ${teacher.correo || ""}`
-                  }))}
-                />
-              </div>
+              {requiresCourse && hasAssignedCourses && (
+                <div>
+                  <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1">
+                    Docente de Reemplazo Sugerido (opcional):
+                  </label>
+                  <SearchableSelect
+                    value={formData.docentePropuesto}
+                    onChange={(val) => setFormData({ ...formData, docentePropuesto: val })}
+                    emptyOptionLabel="-- Dejar que Coordinación Académica asigne --"
+                    options={teachers.map((teacher) => ({
+                      value: `Prof. ${teacher.nombres} ${teacher.apellidos}`,
+                      label: `${teacher.nombres} ${teacher.apellidos}`,
+                      sublabel: teacher.correo,
+                      searchText: `${teacher.dni || ""} ${teacher.correo || ""}`
+                    }))}
+                  />
+                </div>
+              )}
 
               <div>
                 <label className="block font-bold text-slate-700 dark:text-slate-200 mb-1 flex items-center gap-1.5">
@@ -344,7 +501,7 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
             </button>
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || loading || (requiresCourse && !formData.cursoId)}
               className="inline-flex items-center space-x-2 px-5 py-2.5 bg-[#1E3A8A] hover:bg-blue-800 disabled:opacity-50 text-white rounded-xl text-xs font-bold shadow-xs transition-colors cursor-pointer"
             >
               {submitting ? (
@@ -362,7 +519,7 @@ export default function SolicitudPermutaModal({ isOpen, onClose, onSuccess, curr
         isOpen={previewOpen}
         onClose={() => setPreviewOpen(false)}
         title={`Sustento Adjunto — ${formData.tipo}`}
-        subtitle={`${formData.materia || ""} • Vista previa antes de enviar`}
+        subtitle={`${formData.materia || DEFAULT_MATERIA_GENERAL} • Vista previa antes de enviar`}
         fileName={sustentoFile?.name || "sustento.pdf"}
         localFile={sustentoFile}
       />
