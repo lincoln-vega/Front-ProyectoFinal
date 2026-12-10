@@ -496,8 +496,12 @@ export default function MatriculasPagosPage({ defaultTab = "matriculas" }) {
       {loadingData && <p className="text-sm text-slate-500 dark:text-slate-400">Consultando matrículas y pagos en Supabase...</p>}
       {/* Notificación Toast */}
       {notification && (
-        <div className="fixed top-4 right-4 z-50 bg-[#1E3A8A] text-white px-5 py-3 rounded-xl shadow-lg border border-blue-400/40 flex items-center gap-3 animate-fade-in text-sm font-medium">
-          <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 right-4 z-[100] bg-[#1E3A8A] text-white px-5 py-3 rounded-xl shadow-2xl border border-blue-400/50 flex items-center gap-3 animate-fade-in text-sm font-medium"
+        >
+          <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
           <span>{notification}</span>
         </div>
       )}
