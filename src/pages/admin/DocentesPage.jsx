@@ -9,14 +9,17 @@ import {
   Trash2,
   DollarSign,
   Mail,
-  Lock
+  Lock,
+  BookOpen
 } from "lucide-react";
-import { userService, incidentService, adminUserRegistrationService } from "../../services/api";
+import { userService, incidentService, adminUserRegistrationService, courseService } from "../../services/api";
 import { getAuthenticatedAdminAccessToken } from "../../services/session";
+import TeacherCoursesSelector from "../../components/admin/TeacherCoursesSelector";
 
 export default function DocentesPage() {
   const [docentes, setDocentes] = useState([]);
   const [users, setUsers] = useState([]);
+  const [allCourses, setAllCourses] = useState([]);
   const [searchTerm, setSearchTerm] = useState("");
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [currentDocente, setCurrentDocente] = useState(null);
@@ -34,16 +37,20 @@ export default function DocentesPage() {
   const [documento, setDocumento] = useState("");
   const [especialidad, setEspecialidad] = useState("");
   const [salario, setSalario] = useState("3200");
+  const [cursosAsignados, setCursosAsignados] = useState([]);
   const [incidenciaDesc, setIncidenciaDesc] = useState("");
 
   const loadTeachers = useCallback(async () => {
     try {
       setLoading(true);
       setError("");
-      const [allUsers, allIncidents] = await Promise.all([
+      const [allUsers, allIncidents, fetchedCourses] = await Promise.all([
         userService.getUsers(),
-        incidentService.getIncidents().catch(() => [])
+        incidentService.getIncidents().catch(() => []),
+        courseService.getCourses().catch(() => [])
       ]);
+      const safeCourses = Array.isArray(fetchedCourses) ? fetchedCourses : [];
+      setAllCourses(safeCourses);
 
       const teacherUsers = (allUsers || []).filter((user) => {
         const r = String(user.rol || "").toLowerCase();
@@ -52,6 +59,19 @@ export default function DocentesPage() {
 
       const initialData = teacherUsers.map((user) => {
         const fullName = `${user.nombres || ""} ${user.apellidos || ""}`.trim() || user.correo || "Docente";
+        const assignedCourseIds = Array.from(
+          new Set([
+            ...(Array.isArray(user.cursosAsignados) ? user.cursosAsignados.map(String) : []),
+            ...safeCourses
+              .filter(
+                (c) =>
+                  String(c.docenteId || "") === String(user.id) &&
+                  String(c.estado || "Activo").toLowerCase() !== "inactivo"
+              )
+              .map((c) => String(c.id))
+          ])
+        );
+        const assignedCoursesList = safeCourses.filter((c) => assignedCourseIds.includes(String(c.id)));
         const userIncidents = (allIncidents || [])
           .filter((inc) =>
             (inc.docenteId && String(inc.docenteId) === String(user.id)) ||
@@ -82,6 +102,8 @@ export default function DocentesPage() {
           documento: user.dni || "N/A",
           especialidad: user.especialidad || user.carreraObjetivo || user.areaAcademica || "Sin especialidad asignada",
           salario: Number(user.salario || 3200),
+          cursosAsignados: assignedCourseIds,
+          cursosAsignadosDetalle: assignedCoursesList,
           incidencias: userIncidents,
           estado: user.estado || "Activo"
         };
@@ -113,6 +135,7 @@ export default function DocentesPage() {
       setDocumento(docente.documento === "N/A" ? "" : (docente.documento || ""));
       setEspecialidad(docente.especialidad === "Sin especialidad asignada" ? "" : (docente.especialidad || ""));
       setSalario(String(docente.salario ?? 3200));
+      setCursosAsignados(Array.isArray(docente.cursosAsignados) ? docente.cursosAsignados : []);
       setIncidenciaDesc("");
     } else {
       setCurrentDocente(null);
@@ -124,6 +147,7 @@ export default function DocentesPage() {
       setDocumento("");
       setEspecialidad("Ciencias Exactas e Ingenierías");
       setSalario("3200");
+      setCursosAsignados([]);
       setIncidenciaDesc("");
     }
     setIsModalOpen(true);
@@ -158,6 +182,7 @@ export default function DocentesPage() {
           areaAcademica: especialidad.trim(),
           especialidad: especialidad.trim(),
           salario: Number(salario) || 3200,
+          cursosAsignados,
           estado: currentDocente.estado || "Activo"
         });
       } else {
@@ -179,7 +204,8 @@ export default function DocentesPage() {
           cicloVirtual: "Semestral",
           rol: "Docente",
           estado: "Activo",
-          salario: Number(salario) || 3200
+          salario: Number(salario) || 3200,
+          cursosAsignados
         };
 
         await adminUserRegistrationService.validate(registrationData, adminToken);
@@ -195,7 +221,8 @@ export default function DocentesPage() {
           id: createdProfile.id,
           auth_user_id: authAccount.authUserId,
           especialidad: especialidad.trim(),
-          salario: Number(salario) || 3200
+          salario: Number(salario) || 3200,
+          cursosAsignados
         });
       }
 
@@ -219,6 +246,7 @@ export default function DocentesPage() {
         });
       }
 
+      courseService.invalidateCoursesCache?.();
       await loadTeachers();
       handleCloseModal();
       setFeedback({ message: "Docente, nómina e incidencias guardados correctamente en Supabase.", type: "success" });
@@ -238,6 +266,7 @@ export default function DocentesPage() {
         const docente = docentes.find((item) => item.id === id);
         if (docente?.userId) {
           await userService.deleteUser(docente.userId);
+          courseService.invalidateCoursesCache?.();
           setUsers((current) => current.filter((user) => user.id !== docente.userId));
         }
         setDocentes(updated);
@@ -359,6 +388,26 @@ export default function DocentesPage() {
                 <span className="font-bold text-emerald-600 dark:text-emerald-400">S/ {docente.salario.toFixed(2)}</span>
               </div>
 
+              <div className="border-b border-dashed border-slate-200 dark:border-white/10 pb-2">
+                <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center mb-1.5">
+                  <BookOpen className="w-3.5 h-3.5 mr-1 text-blue-500"/> Cursos Asignados ({(docente.cursosAsignados || []).length}):
+                </span>
+                {(docente.cursosAsignadosDetalle || []).length > 0 ? (
+                  <div className="flex flex-wrap gap-1">
+                    {docente.cursosAsignadosDetalle.map((c) => (
+                      <span
+                        key={c.id}
+                        className="px-2 py-0.5 rounded-md bg-blue-50 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-800/60 text-blue-700 dark:text-blue-300 text-[11px] font-semibold"
+                      >
+                        {c.asignatura}
+                      </span>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-amber-600 dark:text-amber-400 italic">Sin cursos asignados aún.</p>
+                )}
+              </div>
+
               <div className="pt-1">
                 <span className="text-xs text-slate-500 dark:text-slate-400 flex items-center mb-1">
                   <AlertTriangle className="w-3.5 h-3.5 mr-1 text-amber-500"/> Incidencias ({docente.incidencias.length}):
@@ -402,7 +451,7 @@ export default function DocentesPage() {
       {/* MODAL FORM */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
-          <div className="bg-white/60 dark:bg-white/5 backdrop-blur-2xl rounded-xl shadow-xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh] border dark:border-white/10">
+          <div className="bg-white/95 dark:bg-slate-900 backdrop-blur-2xl rounded-xl shadow-xl w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh] border dark:border-white/10">
             <div className="px-5 py-4 border-b border-slate-100 dark:border-white/10 flex items-center justify-between bg-slate-50 dark:bg-white/5">
               <h3 className="font-bold text-slate-800 dark:text-white flex items-center">
                 {currentDocente ? "Editar Docente" : "Nuevo Docente"}
@@ -461,6 +510,14 @@ export default function DocentesPage() {
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Especialidad *</label>
                   <input required type="text" value={especialidad} onChange={e => setEspecialidad(e.target.value)} className="w-full px-3 py-2 text-sm border border-slate-200 dark:border-white/10 rounded-lg focus:ring-1 focus:ring-blue-500 focus:border-blue-500 outline-hidden bg-white/60 dark:bg-white/5 backdrop-blur-2xl/50 dark:text-white" />
                 </div>
+
+                <TeacherCoursesSelector
+                  selectedCourseIds={cursosAsignados}
+                  currentTeacherId={currentDocente?.userId || null}
+                  preferredArea={especialidad}
+                  externalCourses={allCourses}
+                  onChange={setCursosAsignados}
+                />
 
                 <div className="border-t border-slate-100 dark:border-white/10 pt-4 mt-4">
                   <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center">

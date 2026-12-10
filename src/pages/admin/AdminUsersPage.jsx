@@ -9,7 +9,7 @@ import UsersTable from "../../components/admin/UsersTable";
 import ReportViewerModal from "../../components/shared/ReportViewerModal";
 import { exportToCSV } from "../../utils/exportUtils";
 import useUsers, { createInitialUserForm } from "../../hooks/useUsers";
-import { adminUserRegistrationService } from "../../services/api";
+import { adminUserRegistrationService, courseService } from "../../services/api";
 import { getAuthenticatedAdminAccessToken } from "../../services/session";
 
 export default function AdminUsersPage() {
@@ -152,6 +152,8 @@ function AdminUsersContent() {
     if (window.confirm(`¿Estás seguro de eliminar el registro de ${fullName}?`)) {
       try {
         await deleteUser(user.id);
+        courseService.invalidateCoursesCache?.();
+        courseService.getCourses().catch(() => {});
         showNotification(`Usuario "${fullName}" eliminado del registro.`);
       } catch (err) {
         showNotification(`No se pudo eliminar el usuario: ${err.message}`);
@@ -200,7 +202,11 @@ function AdminUsersContent() {
     try {
       if (isEditing) {
         await saveUser(formData, editingUserId);
-        await resetUsers().catch(() => {});
+        courseService.invalidateCoursesCache?.();
+        await Promise.all([
+          resetUsers().catch(() => {}),
+          courseService.getCourses().catch(() => {})
+        ]);
         closeModal();
         showNotification("Usuario actualizado correctamente.");
       } else {
@@ -234,7 +240,11 @@ function AdminUsersContent() {
         const adminAccessToken = await getAuthenticatedAdminAccessToken();
         const savedUser = await adminUserRegistrationService.saveProfile(profile, adminAccessToken);
         addCreatedUser(savedUser);
-        await resetUsers().catch(() => {});
+        courseService.invalidateCoursesCache?.();
+        await Promise.all([
+          resetUsers().catch(() => {}),
+          courseService.getCourses().catch(() => {})
+        ]);
         setPendingAuthAccount(null);
         closeModal();
 

@@ -738,6 +738,9 @@ export default function DocenteLayout() {
         <SolicitudPermutaModal
           isOpen={isPermutaModalOpen}
           onClose={() => setIsPermutaModalOpen(false)}
+          currentTeacherName={userName}
+          currentTeacherId={userId}
+          currentTeacherEmail={userEmail}
           onSuccess={() => {
             setIsPermutaModalOpen(false);
             window.location.reload();

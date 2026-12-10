@@ -19,8 +19,17 @@ const TIPOS_INCIDENCIA = [
   "Inasistencia por Salud / Médica",
   "Inasistencia por Conectividad",
   "Inasistencia por Motivo Personal",
+  "Incidencia Administrativa / General",
   "Solicitud de Permuta / Reemplazo"
 ];
+
+const DEFAULT_MATERIA_GENERAL = "Sin curso asignado / General";
+const DEFAULT_HORARIO_GENERAL = "No especificado";
+
+const isPermutaType = (tipo) => {
+  const lower = String(tipo || "").toLowerCase();
+  return lower.includes("permuta") || lower.includes("reemplazo");
+};
 
 const MAX_JUSTIFICANTE_BYTES = 5 * 1024 * 1024;
 
@@ -89,7 +98,7 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
             `${firstTeacher.nombres || ""} ${firstTeacher.apellidos || ""}`.trim() ||
             firstTeacher.correo;
           const teacherCourses = (allCourses || []).filter((c) => c.docenteId === firstTeacher.id);
-          const firstCourse = teacherCourses[0] || allCourses?.[0];
+          const firstCourse = teacherCourses[0] || null;
 
           setFormData((prev) => ({
             ...prev,
@@ -98,8 +107,8 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
             dni: firstTeacher.dni || "",
             correo: firstTeacher.correo || "",
             cursoId: firstCourse?.id || "",
-            materia: firstCourse?.asignatura || "",
-            horario: firstCourse?.horario || "08:00 - 10:00 hrs"
+            materia: firstCourse?.asignatura || DEFAULT_MATERIA_GENERAL,
+            horario: firstCourse?.horario || DEFAULT_HORARIO_GENERAL
           }));
         }
       } catch (err) {
@@ -129,7 +138,7 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
     const teacherName =
       `${teacher.nombres || ""} ${teacher.apellidos || ""}`.trim() || teacher.correo;
     const teacherCourses = courses.filter((c) => c.docenteId === teacher.id);
-    const assignedCourse = teacherCourses[0] || courses[0];
+    const assignedCourse = teacherCourses[0] || null;
 
     setFormData((prev) => ({
       ...prev,
@@ -137,14 +146,23 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
       docente: teacherName,
       dni: teacher.dni || "",
       correo: teacher.correo || "",
-      cursoId: assignedCourse?.id || prev.cursoId,
-      materia: assignedCourse?.asignatura || prev.materia,
-      horario: assignedCourse?.horario || prev.horario
+      cursoId: assignedCourse?.id || "",
+      materia: assignedCourse?.asignatura || DEFAULT_MATERIA_GENERAL,
+      horario: assignedCourse?.horario || DEFAULT_HORARIO_GENERAL
     }));
   };
 
   const handleCourseChange = (e) => {
     const courseId = e.target.value;
+    if (!courseId) {
+      setFormData((prev) => ({
+        ...prev,
+        cursoId: "",
+        materia: DEFAULT_MATERIA_GENERAL,
+        horario: DEFAULT_HORARIO_GENERAL
+      }));
+      return;
+    }
     const course = courses.find((c) => c.id === courseId);
     if (!course) return;
 
@@ -163,8 +181,12 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!formData.docente || !formData.materia || !formData.motivo) {
-      setFormError("Por favor completa el docente, materia y el motivo del registro.");
+    if (!formData.docente || !formData.motivo) {
+      setFormError("Por favor completa el docente y el motivo del registro.");
+      return;
+    }
+    if (isPermutaType(formData.tipo) && !formData.cursoId) {
+      setFormError("Las solicitudes de Permuta / Reemplazo requieren seleccionar un curso asignado.");
       return;
     }
 
@@ -181,10 +203,14 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
         );
       }
 
+      const cleanCourseId = formData.cursoId ? String(formData.cursoId).trim() : null;
       await onSave({
         ...formData,
-        docenteid: formData.docenteId,
-        cursoid: formData.cursoId,
+        cursoId: cleanCourseId,
+        materia: cleanCourseId ? formData.materia : DEFAULT_MATERIA_GENERAL,
+        horario: cleanCourseId ? formData.horario : DEFAULT_HORARIO_GENERAL,
+        docenteid: formData.docenteId || null,
+        cursoid: cleanCourseId,
         archivoNombre: uploaded?.fileName || sustentoFile?.name || "registro_administrativo.pdf",
         archivoUrl: uploaded?.url || null,
         archivoPath: uploaded?.path || null
@@ -254,19 +280,39 @@ export default function NuevaIncidenciaModal({ isOpen, onClose, onSave }) {
 
                 <div>
                   <label className="block font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                    Asignatura *
+                    Asignatura {isPermutaType(formData.tipo) ? "*" : "(Opcional)"}
                   </label>
                   <SearchableSelect
                     value={formData.cursoId}
                     onChange={(val) => handleCourseChange({ target: { value: val } })}
+                    emptyOptionLabel="Sin curso asignado (Incidencia General)"
                     placeholder="Buscar asignatura..."
-                    options={courses.map((c) => ({
-                      value: c.id,
-                      label: c.asignatura,
-                      sublabel: `${c.docente || ""} • ${c.id}`,
-                      searchText: `${c.docente || ""} ${c.id}`
-                    }))}
+                    options={[
+                      ...courses
+                        .filter((c) => c.docenteId === formData.docenteId)
+                        .map((c) => ({
+                          value: c.id,
+                          label: c.asignatura,
+                          sublabel: `${c.horario || ""} • ${c.id}`,
+                          searchText: `${c.docente || ""} ${c.id}`,
+                          group: "Cursos del docente seleccionado"
+                        })),
+                      ...courses
+                        .filter((c) => c.docenteId !== formData.docenteId)
+                        .map((c) => ({
+                          value: c.id,
+                          label: c.asignatura,
+                          sublabel: `${c.docente || "Sin docente"} • ${c.id}`,
+                          searchText: `${c.docente || ""} ${c.id}`,
+                          group: "Otros cursos del catálogo"
+                        }))
+                    ]}
                   />
+                  {!formData.cursoId && (
+                    <p className="mt-1 text-[10px] text-amber-600 dark:text-amber-400">
+                      Se registrará como incidencia general ({DEFAULT_MATERIA_GENERAL}).
+                    </p>
+                  )}
                 </div>
               </div>
 
